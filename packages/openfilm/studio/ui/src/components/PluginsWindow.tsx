@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { Blocks, Bookmark, Clapperboard, Import, LibraryBig, FileText, Plus, Rss, Trophy, Upload, Users } from 'lucide-react';
 import { KindIcon } from './feature-kinds';
 import { PluginsPane, QuickSearch } from './library/LazyPluginsPane';
+import { newFilmsWords } from '@/i18n/new-films';
 import { socialWords } from '@/i18n/social';
 import { useLanguage, useT } from '@/i18n';
 import { inLanguage, useActivities } from '@/lib/activities';
@@ -155,7 +156,7 @@ export function PluginsWindow({ projectId, onShowWorkbench }: { projectId: strin
     const step = sub?.split(':')[1];
     const socialCrumb = line === 'studio' && sub?.startsWith('social:') && step ?
       [{ label: step === 'accounts' || step === 'analytics' || step === 'choose' || step === 'review' ? socialWords(language)(step)
-        : step === 'works' ? t('studio.works') : socialWords(language)('distribute') }] : [];
+        : step === 'new' ? newFilmsWords(language)('title') : step === 'works' ? t('studio.works') : socialWords(language)('distribute') }] : [];
     const author = line.startsWith('author:') ? line.slice('author:'.length) : null;
     const category = author ? 'creators' : shown;
     const activity = line.startsWith('activity:') ? activities?.find(({ id }) => line === `activity:${id}`) : undefined;

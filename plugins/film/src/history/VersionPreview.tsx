@@ -7,6 +7,15 @@ import { Preview, type FilmInfo, type PreviewHandle } from '../player/Preview.ts
 import { Player } from '../player/player.ts';
 import type { Film } from '../lib/records.ts';
 
+/** What a place that plays a film under controls of its own does with it, and is told of it. */
+export type PreviewRemote = { toggle(): void; seek(at: number): void; mute(on: boolean): void };
+export type PreviewPlaying = { playing: boolean; time: number; duration: number; failed: boolean };
+type Bare = {
+  /** The picture alone, with none of the controls here: played by this, as soon as the film can. */
+  remote?: React.Ref<PreviewRemote>;
+  onPlaying?: (state: PreviewPlaying) => void;
+};
+
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)
     .toString()
@@ -15,7 +24,7 @@ const clock = (seconds: number) =>
     .padStart(2, '0')}`;
 
 /** A version of the project played from its own read-only folder (the editor's place `history.preview`). */
-export function VersionPreview({ projectId, commit }: { projectId: string; commit: string | null }) {
+export function VersionPreview({ projectId, commit, remote, onPlaying }: { projectId: string; commit: string | null } & Bare) {
   const t = useT();
   const [snapshot, setSnapshot] = React.useState<HistoryVersion | null>(null);
   const [failed, setFailed] = React.useState(false);
@@ -46,7 +55,15 @@ export function VersionPreview({ projectId, commit }: { projectId: string; commi
     };
   }, [projectId, commit, attempt]);
 
-  if (failed || (snapshot && !snapshot.doc))
+  const unplayable = failed || Boolean(snapshot && !snapshot.doc);
+  const told = React.useRef(onPlaying);
+  told.current = onPlaying;
+  React.useEffect(() => {
+    if (unplayable) told.current?.({ playing: false, time: 0, duration: 0, failed: true });
+  }, [unplayable]);
+
+  if (remote && (unplayable || !snapshot)) return null;
+  if (unplayable)
     return (
       <div
         role="alert"
@@ -73,13 +90,13 @@ export function VersionPreview({ projectId, commit }: { projectId: string; commi
         {t('plugin.film.versions.previewLoading')}
       </div>
     );
-  return <SnapshotPlayer snapshot={snapshot as FilmVersion} />;
+  return <SnapshotPlayer snapshot={snapshot as FilmVersion} remote={remote} onPlaying={onPlaying} />;
 }
 
 /** A version as the film library's `preview` hook shows it: its folder and its film (`doc`). */
 type FilmVersion = HistoryVersion & { doc: Film | null };
 
-function SnapshotPlayer({ snapshot }: { snapshot: FilmVersion }) {
+function SnapshotPlayer({ snapshot, remote, onPlaying }: { snapshot: FilmVersion } & Bare) {
   const t = useT();
   const preview = React.useRef<PreviewHandle>(null);
   const [player] = React.useState(() => new Player());
@@ -139,6 +156,21 @@ function SnapshotPlayer({ snapshot }: { snapshot: FilmVersion }) {
     } else player.play();
     setPlaying(player.playing);
   };
+  const told = React.useRef(onPlaying);
+  told.current = onPlaying;
+  React.useEffect(() => {
+    told.current?.({ playing, time, duration, failed: Boolean(error) });
+  }, [playing, time, duration, error]);
+  React.useImperativeHandle(remote, () => ({
+    toggle,
+    seek,
+    mute: (on) => {
+      player.setMuted(on);
+      setMuted(on);
+    },
+  }));
+  if (remote)
+    return <Preview ref={preview} folder={snapshot.folder} stage={stage} time={now} onInfo={onInfo} onError={setError} fill />;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="relative min-h-0 flex-1 bg-[var(--bg-app)]" aria-label={t('plugin.film.versions.videoPreview')}>

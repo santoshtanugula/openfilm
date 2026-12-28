@@ -26,6 +26,7 @@ import { go, Library, Picker, resume } from './Library';
 import { changeStatus, postLink, reportsUrl, createDraft, sameFile, sites, withAccounts, type Draft, type Platform, type Source } from './model';
 import { videoFor, videoKey } from './versions';
 import { versionWords } from '@/i18n/social-versions';
+import { NewFilms } from './NewFilms';
 import { Review, SourceBar } from './Review';
 import { useOwner, useRecords } from './store';
 import styles from './Social.module.css';
@@ -128,6 +129,7 @@ export function StudioHome({ profile, projectId, sub }: Props) {
     return () => { ++sequence; window.removeEventListener('focus', check); };
   }, [source, signature, step, sub]);
 
+  if (step === 'new') return <NewFilms profile={profile} ready={id === 'ready'} />;
   if (!records) return <div role="status" className="grid flex-1 place-items-center">{error ?
     <button onClick={() => void store.reload()}>{s(error)} · {s('reload')}</button> : <Loader2 className="animate-spin" size={20} />}</div>;
   const { drafts, accounts, reports } = records;

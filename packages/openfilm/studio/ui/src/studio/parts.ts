@@ -5,7 +5,7 @@
  * `activate({ plugin })`, called as the page opens while the library is on: the film library's fills a film's).
  *
  *   history.preview     a version of the project shown as it plays, in its history (`{ projectId, commit }`; commit
- *                       null: the project as it is now)
+ *                       null: the project as it is now); given a `remote`, its picture alone, played through that
  *   settings            the plugin's own page of Settings (its groups: SettingsGroup, SettingsItem from
  *                       openfilm/studio/ui), drawn on the page of the plugin that gave it, or of each plugin that
  *                       requires the library that gave it (the film library's playback, on Cut's page)
@@ -35,9 +35,17 @@ type SettingsPart = React.ComponentType & {
   searchPhrases?: readonly string[];
 };
 
+/** A film played under someone else's controls (`history.preview`). */
+export interface PreviewRemote { toggle(): void; seek(at: number): void; mute(on: boolean): void }
+
 /** What each place takes. */
 export interface Parts {
-  'history.preview': React.ComponentType<{ projectId: string; commit: string | null }>;
+  'history.preview': React.ComponentType<{
+    projectId: string; commit: string | null;
+    /** given: the picture alone, with no controls of its own, played through this */
+    remote?: React.Ref<PreviewRemote>;
+    onPlaying?: (state: { playing: boolean; time: number; duration: number; failed: boolean }) => void;
+  }>;
   'settings': SettingsPart;
   'settings.developer': SettingsPart;
   'drawer.captions': React.ComponentType<{ actions: unknown; source: string }>;

@@ -37,6 +37,8 @@
  *                                change of one is told its pages as `{ type: 'export', job }` (the film library's event)
  *   projects/<p>/community[/…]   the film as it would be shared with the Community (GET), its render for that (POST
  *                                render: a video into the project's folder) and sharing it (POST share → { job })
+ *   films/new                    GET ?since=<ms> → { films }: those of every project changed since, newest first
+ *                                (new-films.mjs)
  *   community/bound              GET ?owner=&name= → { project }: the project here a film of the Community is, or null
  *   community/edit               POST: a listed film changed in its words alone, no project (startFilmEdit) → { job }
  *   projects/<p>/cover/frame     POST { ms }: the project's cover made of the film at that moment
@@ -73,6 +75,7 @@ import {
   COVER_FRAME_W, CoverError, HttpError, exportsRoot, forgetProject, keepAside, listProjects, openProject, projectById, readCover, reveal, servable, setCover, trashFile,
 } from 'openfilm/plugin-server';
 import { cutoutRequest, stopTracking } from './server/cutout.mjs';
+import { newFilms } from './server/new-films.mjs';
 import { recentExports, rememberExport } from './server/export-history.mjs';
 import { reviewPreview } from './server/review-preview.mjs';
 import { noteExported } from './server/exported.mjs';
@@ -540,6 +543,13 @@ export default (studio) => {
       return { export: job };
     });
   };
+  /** A project's exports, this launch's and those kept from before. @param {{ id: string, path: string }} project */
+  const allExports = async (project) => {
+    const live = exports.list(project.id);
+    const current = new Set(live.map((job) => job.id));
+    const former = await recentExports(project.id, project.path);
+    return [...live, ...former.filter((job) => !current.has(job.id)).map((job) => ({ ...job, previousSession: true }))];
+  };
   return {
     /* exports (what one asks: see exports.mjs). GET also says where they go by default, what this machine encodes and
        how many subtitle cues the film has (the subtitle choices need some), and how big the project and its parts are */
@@ -553,10 +563,7 @@ export default (studio) => {
         return { exports: all.filter((t) => t.id !== project.id).flatMap((t) => exports.list(t.id)) };
       }
       if (view === 'history') {
-        const live = exports.list(project.id);
-        const current = new Set(live.map((job) => job.id));
-        const former = await recentExports(project.id, project.path);
-        return { exports: [...live, ...former.filter((job) => !current.has(job.id)).map((job) => ({ ...job, previousSession: true }))] };
+        return { exports: await allExports(project) };
       }
       if (view === 'space') {
         const life = new AbortController();
@@ -645,6 +652,12 @@ export default (studio) => {
         if (shared?.name === name && (!shared.owner || !owner || shared.owner === owner)) return { project: { id: project.id, name: project.name, ...(shared.at ? { at: shared.at } : {}) } };
       }
       return { project: null };
+    },
+    /* the films changed after `since` (ms), each with the export made of it as it is now (server/new-films.mjs) */
+    'GET /films/new': async ({ url }) => {
+      const since = Number(url.searchParams.get('since') ?? NaN);
+      if (!Number.isFinite(since) || since < 0) throw new studio.HttpError(400, 'since: a time, in milliseconds');
+      return { films: await newFilms(since, { projects: await listProjects({ listedOnly: true }), exportsOf: allExports }) };
     },
     /* Only a verified local export or a submission that kept the listed video. */
     'GET /community/preview': async ({ url }) => {
