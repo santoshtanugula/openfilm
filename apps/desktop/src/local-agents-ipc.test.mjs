@@ -577,3 +577,112 @@ for await (const line of createInterface({ input: process.stdin })) {
   assert.deepEqual(touches.map((x) => [x.cwd === cwd, x.turnId, x.paths, x.call, x.ends]), [[true, 'turn-1', ['*'], 'x1', false], [true, 'turn-1', ['*'], 'x1', true]]);
   assert.ok(touches.every((x) => x.at >= from && x.at <= Date.now()) && touches[0].at <= touches[1].at, 'when the agent said it');
 });
+
+test('a connected adapter uses one-shot tools only during its turn and only the owning chat can answer questions', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-permission-queue-'));
+  const handlers = new Map();
+  const api = registerLocalAgentIpc({ handle: (name, fn) => handlers.set(name, fn) }, { trusted: () => true });
+  t.after(() => { api.closeAll(); rmSync(dir, { recursive: true, force: true }); });
+  const events = [];
+  const page = { sender: { once() {}, isDestroyed: () => false, send: (_channel, event) => events.push(event) } };
+  const foreign = { sender: { ...page.sender } };
+  const request = (op, args, sender = page) => handlers.get('desktop:local-agents:' + op)(sender, args);
+  const results = [];
+  const options = [{ optionId: 'always', kind: 'allow_always' }, { optionId: 'once', kind: 'allow_once' }];
+  let permit;
+  t.mock.method(AgentSession.prototype, 'start', async function () {
+    permit = this.opts.onPermission;
+    return { sessionId: 'test' };
+  });
+  t.mock.method(AgentSession.prototype, 'prompt', async function () {
+    results.push(...await Promise.all([permit({ options }), this.opts.onQuestion({ questions: [] }),
+      permit({ options: options.slice(0, 1) }), this.opts.onQuestion({ questions: [] })]));
+    return 'end_turn';
+  });
+  const { key } = await request('start', { agent: 'codex', cwd: dir });
+  assert.equal(await permit({ options }), null);
+  const pending = request('prompt', { key, meta: { turnId: 'queued' }, text: 'try' });
+  assert.deepEqual(events.map(e => e.kind), ['question']);
+  const response = { key, requestId: events[0].requestId, answers: { answer: 'yes' } };
+  assert.deepEqual(await request('running', {}, foreign), []);
+  await request('cancel', { key }, foreign);
+  await request('close', { key }, foreign);
+  assert.equal((await request('answer', response, foreign)).ok, false);
+  assert.equal((await request('answer', { ...response, answers: 'invalid' })).ok, false);
+  assert.equal((await request('answer', response)).ok, true);
+  assert.equal((await request('answer', response)).ok, false);
+  assert.deepEqual(events.map(e => e.kind), ['question', 'question-answer', 'question']);
+  assert.deepEqual((await request('running'))[0].events.map(e => e.kind), ['question', 'question-answer', 'question']);
+  const last = events.at(-1).requestId;
+  await request('cancel', { key, turnId: 'queued' });
+  assert.equal((await pending).stopReason, 'cancelled');
+  assert.deepEqual(results, ['once', { answer: 'yes' }, null, null]);
+  assert.equal(await permit({ options }), null);
+  assert.equal((await request('answer', { ...response, requestId: last })).ok, false);
+});
+
+test('application and shell grants bind to the live owner, conversation, turn and exact request', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'of-access-'));
+  const handlers = new Map(), events = [];
+  let door, credential, malformed;
+  const api = registerLocalAgentIpc({ handle: (name, fn) => handlers.set(name, fn) }, {
+    studioAddress: () => ({ origin: 'http://127.0.0.1:1234', pagesOrigin: '' }),
+    trusted: () => true, harness: async () => ({}), skills: { dataDir: cwd, mine: cwd, connectorsFor: async (_servers, _signal, context) => { door = context; return []; } },
+  });
+  t.after(() => { api.closeAll(); rmSync(cwd, { recursive: true, force: true }); });
+  const owner = { once() {}, isDestroyed: () => false, send: (_channel, event) => events.push(event) };
+  const request = (op, args, sender = owner) => handlers.get('desktop:local-agents:' + op)({ sender }, args);
+  const app = { target: 'Editor', path: '/apps/editor', identity: 'org.example.editor' };
+  const aborted = new AbortController();
+  const results = [];
+  t.mock.method(AgentSession.prototype, 'start', async function () {
+    malformed = () => this.opts.onPermission({ toolCall: { title: 'pwd' }, options: [{ optionId: 'once', kind: 'allow_once' }] });
+    credential = JSON.parse(this.opts.env.OPENFILM_STUDIO_SESSION);
+    await this.opts.skills.connectorsFor([], this.lifetime.signal);
+    return { sessionId: 'pi-thread' };
+  });
+  t.mock.method(AgentSession.prototype, 'prompt', async function () {
+    results.push(...await Promise.all([
+      api.confirmTarget({ ...app, ...door, signal: aborted.signal }),
+      api.confirmTarget({ ...app, ...door, signal: door.turnSignal() }),
+      this.opts.onPermission({
+        toolCall: { title: 'pwd' }, options: [{ optionId: 'once', kind: 'allow_once' }],
+        _meta: { openfilm: { scope: 'unsandboxed', reason: 'Unavailable' } },
+      }),
+    ]));
+    return 'end_turn';
+  });
+  const meta = { turnId: 'local:grant', sessionId: 'chat-1' };
+  const { key } = await request('start', { agent: 'openfilm', cwd, meta });
+  assert.equal(door.key, key);
+  assert.notEqual(credential.key, key);
+  assert.deepEqual(api.studioSessions(), []);
+  assert.equal(door.conversation, 'chat-1');
+  assert.equal(await api.confirmTarget({ ...app, ...door }), 'no');
+  assert.equal((await request('prompt', { key, meta: { ...meta, sessionId: 'chat-2' } })).ok, false);
+  const pending = request('prompt', { key, meta, text: 'Edit' });
+  const signal = door.turnSignal();
+  assert.equal(await malformed(), null);
+  assert.equal(api.studioSessions()[0][0], credential.key);
+  assert.equal(api.studioSessions()[0][1].conversation, 'chat-1');
+  assert.equal(signal.aborted, false);
+  assert.deepEqual(events.map(e => e.scope), ['application']);
+  const first = { key, requestId: events[0].requestId, choice: 'session' };
+  assert.equal((await request('access', first, { ...owner })).ok, false);
+  assert.equal((await request('answer', { ...first, answers: {} })).ok, false);
+  aborted.abort();
+  assert.deepEqual(events.map(e => e.kind), ['access', 'access-answer', 'access']);
+  assert.equal((await request('access', first)).ok, false);
+  const active = (await request('running'))[0].events.at(-1);
+  assert.equal(active.requestId, events.at(-1).requestId);
+  assert.equal((await request('access', { ...first, requestId: active.requestId })).ok, true);
+  const shell = events.at(-1);
+  assert.equal(shell.scope, 'unsandboxed');
+  assert.equal(shell.command, 'pwd');
+  assert.equal((await request('access', { ...first, requestId: shell.requestId })).ok, false);
+  assert.equal((await request('access', { key, requestId: shell.requestId, choice: 'once' })).ok, true);
+  assert.equal((await pending).ok, true);
+  assert.deepEqual(results, ['no', 'session', 'once']);
+  assert.deepEqual(api.studioSessions(), []);
+  assert.equal(signal.aborted, true);
+});

@@ -21,7 +21,8 @@
  *   not want it used.
  *
  *   A note (`<openfilm_context_note>`), with the next message after something changed: the skills given since and
- *   those changed (each in full), the connectors, the folder, the roles, the brands, the linked media, the instructions. One turned off is not
+ *   those changed (each in full), the connectors, the folder, the roles, the brands, the linked media, the instructions,
+ *   and files that changed between requests. One turned off is not
  *   named: it is no longer given, and no command reads it.
  *
  *   Whole again once the agent compacted its conversation (compactedBy), or when what it was told is not known (a
@@ -57,9 +58,9 @@ export const NOTE = 'openfilm_context_note';
  * @typedef {{ id: string, name: string, kind: string, voice?: string, looks?: string[] }} Role  one of the person's roles: `kind`, a person, a
  *   thing or a place; `voice`, the name of the one it speaks with
  * @typedef {{ id: string, name: string, worn?: true }} Brand  one of the person's brands: `worn`, by every new film
- * @typedef {{ cwd: string, skills: CatalogueSkill[], mine?: string, connectors: Connector[], instructions: Instructions[], linked?: LinkedMedia[], roles?: Role[], brands?: Brand[] }} Context
+ * @typedef {{ cwd: string, skills: CatalogueSkill[], mine?: string, connectors: Connector[], instructions: Instructions[], linked?: LinkedMedia[], roles?: Role[], brands?: Brand[], files?: import('./file-changes.mjs').Snapshot['files'] }} Context
  *   what an agent is to know now; `mine`, the person's skills folder
- * @typedef {{ cwd: string, given: string[], listed: CatalogueSkill[], mine?: string, connectors: Connector[], instructions: Instructions[], linked?: LinkedMedia[], roles?: Role[], brands?: Brand[] }} Told
+ * @typedef {{ cwd: string, given: string[], listed: CatalogueSkill[], mine?: string, connectors: Connector[], instructions: Instructions[], linked?: LinkedMedia[], roles?: Role[], brands?: Brand[], revision?: string | string[] }} Told
  *   what it was told: `given` every skill's name then, `listed` those it was told of, as they were
  * @typedef {{ catalogueLines: (skills: CatalogueSkill[]) => string[], mineLine?: (mine: string) => string }} NoteLib
  *   how the skills are said (openfilm/skills): their lines, and where the person's skills folder is
@@ -169,12 +170,41 @@ const brandsText = (brands) => {
 };
 
 /** The connectors, as told: each a command. @param {readonly Connector[]} connectors */
-const connectorsText = (connectors) => `The person's services and apps connected here (connectors), each a command: ${connectors.map((c) => `\`openfilm ${c.name}\` (${c.title})`).join(', ')}. Alone it lists what it does; \`openfilm <connector> <tool> --help\` says what a tool takes.`;
+const connectorsText = (connectors) => `The person's services and apps connected here (connectors), each a command: ${connectors.map((c) => `\`openfilm ${c.name}\` (${c.title})`).join(', ')}. Use a known command directly. For missing parameters use its --help.`;
 
 /** The project's own instructions, as told. @param {readonly Instructions[]} instructions */
 const instructionsText = (instructions) => instructions.map((f) => `The project's own instructions, from its ${f.path}:\n<project_instructions path="${f.path}">\n${f.content.trim()}\n</project_instructions>`);
 
 const same = (/** @type {unknown} */ a, /** @type {unknown} */ b) => JSON.stringify(a) === JSON.stringify(b);
+
+const FILE_STAMPS_MAX = 256;
+/**
+ * Reuse the turn's Undo snapshot. A session remembers only file stamps, never the paths or contents.
+ * For a large project keep just one stamp. A partial snapshot is never evidence of a deletion.
+ * @param {Context['files']} files @param {Told['revision']} before @param {Told} told
+ */
+function fileNote(files, before, told) {
+  if (!files) {
+    if (before) told.revision = before;
+    return '';
+  }
+  const stamps = new Map();
+  for (const [path, { size, mtimeMs }] of files) {
+    if (path.split('/').some((part) => part.startsWith('.'))) continue;
+    const stamp = createHash('sha256').update(JSON.stringify([path, size, mtimeMs])).digest('base64url').slice(0, 16);
+    stamps.set(stamp, path);
+  }
+  const keys = [...stamps.keys()].sort();
+  const revision = keys.length > FILE_STAMPS_MAX ? createHash('sha256').update(keys.join('')).digest('base64url') : keys;
+  told.revision = revision;
+  if (!before || same(revision, before)) return '';
+  const known = Array.isArray(before) ? new Set(before) : null;
+  const examples = known ? [...stamps].filter(([key, path]) => !known.has(key) && path.length <= 120).slice(0, 8).map(([, path]) => path) : [];
+  return [
+    'Project files changed since the previous request began. This can include your own work. Check current files before relying on earlier versions.',
+    examples.length ? `New or modified paths include ${JSON.stringify(examples).replaceAll('<', '\\u003c')}.` : '',
+  ].filter(Boolean).join(' ');
+}
 
 /** What it is told now, kept to say later what changed. @param {Context} now @returns {Told} */
 const toldNow = (now) => ({ cwd: now.cwd, given: now.skills.map((s) => s.name), listed: now.skills, ...(now.mine ? { mine: now.mine } : {}), connectors: now.connectors, instructions: now.instructions,
@@ -186,6 +216,8 @@ const toldNow = (now) => ({ cwd: now.cwd, given: now.skills.map((s) => s.name), 
  * @returns {{ text: string, told: Told }}
  */
 export function wholeContext(now, { catalogueLines, head, mineLine }) {
+  const told = toldNow(now);
+  fileNote(now.files, undefined, told);
   const text = [
     `<${CONTEXT}>`,
     [
@@ -193,6 +225,7 @@ export function wholeContext(now, { catalogueLines, head, mineLine }) {
       now.skills.length ? `${head}\n${catalogueLines(now.skills).join('\n')}` : 'Skills: none, no OpenFilm plugin is on.',
       now.mine && mineLine ? mineLine(now.mine) : '',
       now.connectors.length ? connectorsText(now.connectors) : '',
+      'These are all enabled skills and connected tools. For an unlisted integration check `openfilm actions` once, then ask the person to enable it if missing. Never probe internal interfaces.',
       now.roles?.length ? rolesText(now.roles) : '',
       now.brands?.length ? brandsText(now.brands) : '',
       now.linked?.length ? linkedText(now.linked) : '',
@@ -200,7 +233,7 @@ export function wholeContext(now, { catalogueLines, head, mineLine }) {
     ].filter(Boolean).join('\n\n'),
     `</${CONTEXT}>`,
   ].join('\n');
-  return { text, told: toldNow(now) };
+  return { text, told };
 }
 
 /**
@@ -212,6 +245,7 @@ export function wholeContext(now, { catalogueLines, head, mineLine }) {
  * @returns {{ text: string, told: Told }}
  */
 export function contextNote(was, now, { catalogueLines, mineLine }) {
+  const told = toldNow(now);
   const given = new Set(was.given);
   const listed = new Map(was.listed.map((s) => [s.name, s]));
   /* new here, and those the agent was told of that changed: in the catalogue's order */
@@ -227,19 +261,21 @@ export function contextNote(was, now, { catalogueLines, mineLine }) {
   /* all of them again when one came or went: what the project has, not a change to work out */
   if (!same(now.linked ?? [], was.linked ?? [])) parts.push(now.linked?.length ? linkedText(now.linked) : 'None of the project\'s media is kept elsewhere now: what it has is all in assets/.');
   if (!same(now.instructions, was.instructions)) parts.push(...(now.instructions.length ? instructionsText(now.instructions) : ['The project has no instructions of its own now.']));
-  return { text: parts.length ? `<${NOTE}>\nSince you were last told:\n\n${parts.join('\n\n')}\n</${NOTE}>` : '', told: toldNow(now) };
+  const files = fileNote(now.files, now.cwd === was.cwd ? was.revision : undefined, told);
+  if (files) parts.push(files);
+  return { text: parts.length ? `<${NOTE}>\nSince you were last told:\n\n${parts.join('\n\n')}\n</${NOTE}>` : '', told };
 }
 
 /**
  * What a session's next message is told, and what it will have been told: the whole context when what it was told is
- * not known (`was` null: its first message, a conversation from before, or after a compaction), a note of what changed,
+ * not known (a new session or folder, a conversation from before, or after a compaction), a note of what changed,
  * or nothing.
  * @param {Told | null} was @param {Context} now
  * @param {NoteLib & { head: string }} lib
  * @returns {{ text: string, told: Told, whole: boolean }}
  */
 export function contextFor(was, now, lib) {
-  return was ? { ...contextNote(was, now, lib), whole: false } : { ...wholeContext(now, lib), whole: true };
+  return was?.cwd === now.cwd ? { ...contextNote(was, now, lib), whole: false } : { ...wholeContext(now, lib), whole: true };
 }
 
 /**
@@ -330,6 +366,8 @@ export function toldOf(raw) {
     ...linkedOf(r.linked),
     ...rolesOf(r.roles),
     ...brandsOf(r.brands),
+    ...(typeof r.revision === 'string' && r.revision.length <= 64 ? { revision: r.revision }
+      : Array.isArray(r.revision) && r.revision.length <= FILE_STAMPS_MAX ? { revision: strings(r.revision).filter((s) => s.length === 16) } : {}),
   };
 }
 

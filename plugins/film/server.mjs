@@ -68,7 +68,7 @@ import {
   CoverFilmError, ExportError, FILM_PAGE, beginTemplateFilm, clearMainCover, FILM_PAGES, PageFactsError, PageFrameError, SavedError, bringClip, cancelPreviews, clipFiles, fitTaken, saveClip, saveGroup, captionRoutes, closePageFrames, nestedFilmSrc,
   compoundSound, createExports, currentRender, draftApps, exportCapabilities, exportedVideos, filmFirstFrame, filmPoster, filmShareable, filmStageOf, mixLoudness, mixedWaveform, pageClipLook, pageFacts,
   pageFrame, probe, projectSizes, putRender, renderClash, renderLength, sameAsListed, sharedFilmOf, startFilmEdit, startFilmShare, captionTrackRoutes, clearPreviews, coverFolder, coverFrame, coverLook, coverLooks, coverPeek, coverPicture,
-  discardCover, healCover, drawCover, drawCovers, ensurePreviews, knownLate, listCovers, mainCover, mainCoverPicture, madeCoverPictures, makeCover, pausePreviews, restoreCover,
+  discardCover, healCover, drawCover, drawCovers, ensurePreviews, knownLate, listCovers, mainCover, mainCoverPicture, madeCoverPictures, makeCover, pausePreviews, previewProgress, restoreCover,
   retryPreviews, setMainCover, sharpenCovers, transitionPageRoutes, warmCovers, warmFilmPoster, writeSubtitleStyle,
 } from './lib/film-server.mjs';
 import {
@@ -230,11 +230,12 @@ export async function derive(root, { what, path: at, folder, folderOf, params, l
     /* a frame of a page with no size of its own laid out as the preview and the export lay it: over the film's whole
        stage. Opened 1920 × 1080, a 4:3 film's pages were drawn into a wider picture, the page at its left and black
        beside it, and the cover's strip, cropping each to 4:3, was dark between its pictures (River, 2026-12-09: "预览的
-       时间条怎么好多黑的啊"). A 1920 × 1080 stage is what it was opened at already: its frames are drawn as before */
-    const stage = what === 'frame' && !look?.size ? await filmStageOf(root) : null;
+       时间条怎么好多黑的啊"). Its poster too: in the media pane it had an empty strip at its right (River, 2026-12-27). A
+       1920 × 1080 stage is what it was opened at already: its pictures are drawn as before */
+    const stage = (what === 'frame' || at !== FILM_PAGE) && !look?.size ? await filmStageOf(root) : null;
     const size = look?.size ?? (stage && !(stage.w === 1920 && stage.h === 1080) ? stage : null);
     const picture = await pageFrame(root, folder, at, what === 'poster' ? -1 : Number(params.get('ms')), what === 'poster' ? 480 : Number(params.get('w')),
-      /** @type {object[] | null} */ (look?.overrides ?? null), size, what === 'poster' || params.get('clear') === '1').catch(drawRefused);
+      /** @type {object[] | null} */ (look?.overrides ?? null), size, what === 'poster' || params.get('clear') === '1', params.get('kept') === '1').catch(drawRefused);
     return { picture, changing: true };
   }
   return null;
@@ -861,7 +862,7 @@ export default (studio) => {
       /** @type {import('openfilm/plugin-server').PluginHandler} */ (async ({ req, params, url }) => {
         const at = await root(params.project);
         const body = req.method === 'GET' ? { ranges: knownLate(at), fps: url.searchParams.get('fps') } : await studio.readJson(req);
-        const { ranges, fps, action, playing: isPlaying } = /** @type {{ ranges?: unknown, fps?: unknown, action?: unknown, playing?: boolean }} */ (body);
+        const { ranges, fps, action, playing: isPlaying, pending } = /** @type {{ ranges?: unknown, fps?: unknown, action?: unknown, playing?: boolean, pending?: unknown }} */ (body);
         if (action === 'retry') { retryPreviews(at); return { retried: true }; }
         if (action === 'clear') { clearPreviews(at); return { late: [], ranges: [] }; }
         if (action === 'cancel') { cancelPreviews(at); return { late: [], ranges: [] }; }
@@ -869,6 +870,10 @@ export default (studio) => {
         const rate = Number(fps);
         const list = Array.isArray(ranges) ? ranges.filter((r) => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite) && r[1] > r[0] && r[0] >= 0).slice(0, 1000) : [];
         if (!(rate > 0 && rate <= 240)) throw new studio.HttpError(400, 'fps: a frame rate');
+        if (req.method === 'POST' && !isPlaying && pending) {
+          const progress = previewProgress(at, pending);
+          if (progress) return { progress };
+        }
         const { proxies } = studio.prefs();
         if (req.method === 'POST' && isPlaying) pausePreviews(at, true);
         const result = list.length ? ensurePreviews(at, /** @type {[number, number][]} */ (list), rate, proxies.height, undefined, { schedule: req.method === 'POST' && !isPlaying }) : [];

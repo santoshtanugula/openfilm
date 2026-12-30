@@ -228,13 +228,14 @@ function works(encoder, { key, dimensions }) {
 }
 
 /** Try a moment of video. A probe occupies a real session just like a render.
- * @param {string[]} options @param {string} [size] @returns {Promise<Trial>} */
-function encoderTrial(options, size = '640x360') {
+ * @param {string[]} options @param {string} [size] @param {string} [inputFormat] @returns {Promise<Trial>} */
+function encoderTrial(options, size = '640x360', inputFormat = '') {
   const encoder = options[options.indexOf('-c:v') + 1];
   return withNvencSlot(encoder, () => new Promise((done) => {
     // Use a single frame for large dimensions. A hung driver needs SIGKILL.
     const frames = size.split('x').some(n => Number(n) > 2160) ? '1' : '10';
-    const proc = execFile('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=30`, '-frames:v', frames,
+    const source = `testsrc2=size=${size}:rate=30` + (inputFormat ? `,format=${inputFormat}` : '');
+    const proc = execFile('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', source, '-frames:v', frames,
       ...options, '-f', 'null', '-'], { timeout: 20_000, killSignal: 'SIGKILL', windowsHide: true }, (error, _stdout, stderr) => {
         if (!error) done('ok');
         else if (nvencBusy(encoder, stderr || error)) done('busy');
@@ -242,6 +243,18 @@ function encoderTrial(options, size = '640x360') {
       });
     watchProbe(proc);
   }));
+}
+
+// An eight-bit HEVC session does not establish Main 10 support. Feed the encoder
+// ten-bit frames and forbid an implicit conversion back to eight bits.
+export async function nvencMain10() {
+  const key = 'hevc_nvenc:main10';
+  if (!tried.has(key)) {
+    rememberTrial(tried, key, encoderTrial([
+      ...hardwareOptions('hevc_nvenc', 2e6), '-profile:v', 'main10', '-pix_fmt', '+p010le',
+    ], undefined, 'p010le'));
+  }
+  return await tried.get(key) === 'ok';
 }
 
 /** Request a software-only Main 10 session with the VideoToolbox options tested on macOS. */
@@ -684,6 +697,29 @@ export function legacyMpegColor(file, tags) {
       !['bt709', 'smpte170m'].includes(tags.color_transfer)) return null;
   return {
     filter: 'colorspace=space=bt709:primaries=bt709:trc=bt709:range=tv:format=yuv420p',
+    tags: { color_primaries: 'bt709', color_transfer: 'bt709', color_space: 'bt709', color_range: 'tv' },
+  };
+}
+
+// The cache is addressed before probing. Keep unrelated files and existing
+// Mac MPEG cache keys unchanged when the Windows AVI conversion changes.
+/** @param {string} file */
+const windowsAvi = file => process.platform === 'win32' && /\.avi$/i.test(file);
+/** @param {string} file */
+export const playbackColorTarget = file => legacyMpegTarget(file) || windowsAvi(file);
+/** @param {string} file */
+export const playbackColorKey = file => legacyMpegTarget(file) ? ' 601 gamut 1' : windowsAvi(file) ? ' mjpeg 601 full 1' : '';
+
+/** @param {string} file @param {Record<string, string>} tags */
+export function playbackColor(file, tags) {
+  if (!windowsAvi(file)) return legacyMpegColor(file, tags);
+  // Windows browser playback can interpret the full-range JPEG compatibility
+  // copy as limited-range HD. Convert the samples and label the copy together.
+  if (tags.codec_name !== 'mjpeg' || tags.color_range !== 'pc' || tags.color_space !== 'bt470bg' ||
+      [tags.color_primaries, tags.color_transfer].some(v => v && !['unknown', 'bt709'].includes(v))) return null;
+  return {
+    filter: 'scale=iw:ih:flags=lanczos:in_color_matrix=bt601:out_color_matrix=bt709:in_range=pc:out_range=tv,' +
+      'scale=iw:ih:flags=lanczos,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv',
     tags: { color_primaries: 'bt709', color_transfer: 'bt709', color_space: 'bt709', color_range: 'tv' },
   };
 }

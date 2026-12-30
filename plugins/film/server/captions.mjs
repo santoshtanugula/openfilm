@@ -22,9 +22,10 @@
  */
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { clipKind, clipSpan, declarations, kindOf, readFilmFile, soundRole } from '../lib/film-doc.mjs';
+import { clipKind, clipSpan, declarations, filmSecondOf, kindOf, readFilmFile, soundRole } from '../lib/film-doc.mjs';
 import { clockFilm } from '../lib/speed-curve.mjs';
 import { probe } from 'openfilm/kernel/server/derived';
+import { heardWords } from './caption-lines.mjs';
 import { readProjectFilm } from './film.mjs';
 import { HttpError, json, readJson } from 'openfilm/kernel/server/http';
 import { TOOL_DIR } from 'openfilm/kernel/server/projects';
@@ -33,6 +34,7 @@ import { writeAtomic } from 'openfilm/kernel/server/atomic';
 import { inProject } from 'openfilm/kernel/server/files';
 import { alignTranslation, segmentLine, subtitleEnd, umIsWord } from 'openfilm/kernel/server/subtitle-segments';
 import { readTranscript, setLine, transcriptIsCurrent, translationsOf, writeTranscript } from 'openfilm/kernel/server/transcripts';
+import { KEYWORD, keywordSpans } from '../lib/caption-keywords.mjs';
 import { cssRules, cuePlain, cueSettings, readVtt, regionBox } from '../lib/captions.mjs';
 
 export { spokenLines, stripAudioTags } from 'openfilm/kernel/server/transcripts';
@@ -270,6 +272,9 @@ export function clipCues(lines, span, extra = {}) {
   return out;
 }
 
+/** Sound this long with no transcript is said to have none (filmWords). */
+const SPEECH_SECONDS = 5;
+
 /** Whether two words side by side stand without a space. @param {string} a @param {string} b */
 const cjkEdge = (a, b) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(a) && /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(b);
 /** Two clips follow each other on the film when this little is between them. */
@@ -424,6 +429,43 @@ export async function filmCaptions(root, options = {}) {
     languages: filmSubtitleLanguagesIn(cues),
     untranscribed: [...untranscribed],
   };
+}
+
+/**
+ * The words heard in the film as it is cut now, each at its time on the film (ms), in order: of every clip that can be
+ * heard, those its trim leaves. Every word that is said, an "um" too (the subtitles, filmCaptions, leave those out):
+ * they are read to cut by. `untranscribed`: the speech that has no transcript yet.
+ * @param {string} root @param {import('../lib/film-doc.d.mts').FilmDoc} doc
+ * @returns {Promise<{ words: (import('./caption-lines.mjs').HeardWord & { src: string, clip: string })[], untranscribed: string[] }>}
+ */
+export async function filmWords(root, doc) {
+  /** @type {Map<string, import('./caption-lines.mjs').HeardWord[] | null>} */
+  const said = new Map();
+  /** @type {(import('./caption-lines.mjs').HeardWord & { src: string, clip: string })[]} */
+  const words = [];
+  const untranscribed = new Set();
+  for (const clip of heardClips(root, doc)) {
+    if (!said.has(clip.src)) {
+      const read = await readTranscript(root, clip.src);
+      said.set(clip.src, read && heardWords(read.lines));
+      /* a short sound with no transcript is an effect more often than speech, whatever its folder is called */
+      if (!read && await wantsTranscript(root, clip.src) && ((await probe(root, clip.src).catch(() => null))?.duration ?? 0) >= SPEECH_SECONDS) untranscribed.add(clip.src);
+    }
+    const heard = said.get(clip.src);
+    if (!heard?.length) continue;
+    const native = clip.time?.length === 2 ? undefined : await probe(root, clip.src).then((p) => p.duration, () => undefined) ?? heard[heard.length - 1].endMs / 1000;
+    let span;
+    try { span = clipSpan(clip, native ?? NaN); } catch { continue; }
+    const { from, to } = span;
+    const film = (/** @type {number} */ ms) => Math.round(((clip.at ?? 0) + filmSecondOf(span, Math.min(to, Math.max(from, ms / 1000)))) * 1000);
+    /* a word is a clip's when it starts inside the trim, as a subtitle's is (clipCues) */
+    for (const w of heard) {
+      if (w.startMs < from * 1000 - SLACK_MS || w.startMs >= to * 1000 - SLACK_MS) continue;
+      const startMs = film(w.startMs), endMs = film(w.endMs);
+      if (endMs > startMs) words.push({ ...w, startMs, endMs, src: clip.src, clip: clip.id });
+    }
+  }
+  return { words: words.sort((a, b) => a.startMs - b.startMs), untranscribed: [...untranscribed] };
 }
 
 /** Whether `src`'s transcript outlasts the file as it is now (see transcriptOutlasts). @param {string} root @param {string} src */
@@ -642,6 +684,9 @@ async function captionTrackCues(root, timelineOnly, timeline) {
   return visible[0] ? captionFileCues(root, visible[0].src) : null;
 }
 
+/** The rule of a track's keywords, as Studio and as an agent may write it. */
+const KEYWORD_RULE = new RegExp(`^::cue\\(\\s*c?\\.${KEYWORD}\\s*\\)$`);
+
 /** @param {string} root @param {string} src @param {number} [track] Timeline track number for an editing-project delivery, which needs its text and style. */
 async function captionFileCues(root, src, track) {
   const file = inProject(root, src);
@@ -659,23 +704,29 @@ async function captionFileCues(root, src, track) {
   const withLook = track !== undefined;
   const vtt = readVtt(text);
   const base = new Map();
+  /* how the keywords in them look (lib/caption-keywords.mjs) */
+  const keyword = new Map();
   const regions = new Map(vtt.regions.map(regionBox).map(box => [box.id, box]));
   /** @type {Map<string, Map<string, string>>} */
   const overrides = new Map();
   if (withLook) for (const { prelude, block } of cssRules(vtt.styles.join('\n'))) {
     const selector = prelude.trim();
+    if (KEYWORD_RULE.test(selector)) { for (const [key, value] of declarations(block)) keyword.set(key, value); continue; }
     const id = /^::cue\(\s*#((?:\\.|[^\\\s)])+)\s*\)$/.exec(selector)?.[1]?.replace(/\\(.)/g, '$1');
     if (selector !== '::cue' && !id) continue;
     const rule = id ? overrides.get(id) ?? new Map() : base;
     for (const [key, value] of declarations(block)) rule.set(key, value);
     if (id) overrides.set(id, rule);
   }
+  /* a cue's place among those with words, as the page that draws them counts them (timeline.mjs captionLayouts) */
+  let nth = 0;
   return vtt.cues.map((c) => {
     const own = overrides.get(c.id);
     const settings = cueSettings(c.settings);
     const region = regions.get(settings.region);
+    const keywords = withLook && keyword.size ? keywordSpans(c.text) : [];
     return { startMs: Math.round(c.start * 1000), durMs: Math.round((c.end - c.start) * 1000), text: cuePlain(c.text).trim(),
       ...(withLook ? { draftLook: { css: Object.fromEntries([...base, ...(own ?? [])]), align: settings.align,
-        settings: c.settings, ...(region ? { region } : {}) } } : {}) };
+        settings: c.settings, ...(keywords.length ? { keywords: { css: Object.fromEntries(keyword), spans: keywords } } : {}), ...(region ? { region } : {}), ...(cuePlain(c.text).trim() ? { nth: nth++ } : {}) } } : {}) };
   });
 }

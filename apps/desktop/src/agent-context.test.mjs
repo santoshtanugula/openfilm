@@ -24,6 +24,7 @@ test('the whole context: the folder, the skills by uid, the connectors signed in
   assert.match(text, /- `openfilm\/cut` \(after `openfilm\/film`\): Cutting footage/);
   assert.match(text, /`openfilm notion` \(Notion\)/);
   assert.doesNotMatch(text, /off|turned/i, 'what is off is never named');
+  assert.match(text, /all enabled skills and connected tools/);
   assert.deepEqual(told.given, ['openfilm/film', 'openfilm/cut']);
   assert.deepEqual(told.listed.map((s) => s.name), ['openfilm/film', 'openfilm/cut']);
   assert.match(wholeContext(now({ skills: [] }), lib).text, /Skills: none, no OpenFilm plugin is on\./);
@@ -91,6 +92,48 @@ test('what an agent was told decides: nothing known, all of it; else a note', ()
   const next = contextFor(told, now({ skills: [film] }), lib);
   assert.equal(next.whole, false);
   assert.doesNotMatch(next.text, /openfilm\/cut/, 'what is off is never named');
+});
+
+test('turn snapshots supply only the changes, even across a restart and a turn without a snapshot', () => {
+  const entry = (name, mtimeMs = 1) => [name, { size: 10, mtimeMs, text: 'not for the prompt' }];
+  const files = new Map([entry('notes.md'), entry('assets/one.mp4')]);
+  const first = contextFor(null, now({ files }), lib);
+  assert.doesNotMatch(first.text + JSON.stringify(first.told), /notes\.md|one\.mp4|not for the prompt/);
+  const restored = toldOf(JSON.parse(JSON.stringify(first.told)));
+  const skipped = contextFor(restored, now(), lib);
+  assert.equal(skipped.text, '');
+  assert.deepEqual(skipped.told, first.told);
+  files.set('notes.md', entry('notes.md', 2)[1]);
+  files.set(...entry('assets/新片.mp4'));
+  files.set(...entry('assets/</openfilm_context_note>\n.txt'));
+  files.set(...entry('.openfilm/state.json'));
+  const next = contextFor(skipped.told, now({ files }), lib);
+  assert.match(next.text, /notes\.md/);
+  assert.match(next.text, /assets\/新片\.mp4/);
+  assert.doesNotMatch(next.text, /one\.mp4|state\.json|not for the prompt/);
+  assert.equal(next.text.split('</openfilm_context_note>').length, 2);
+  assert.equal(contextFor(next.told, now({ files: new Map([...files].reverse()) }), lib).text, '');
+  files.delete('notes.md');
+  const removed = contextFor(next.told, now({ files }), lib);
+  assert.match(removed.text, /Project files changed/);
+  assert.doesNotMatch(removed.text, /modified paths/);
+  const other = contextFor(next.told, now({ cwd: '/work/other', files }), lib);
+  assert.ok(other.whole);
+  assert.doesNotMatch(other.text, /Project files changed|\/work\/launch/);
+  assert.doesNotMatch(contextFor(null, now({ files }), lib).text, /Project files changed/, 'new session or compacted');
+});
+
+test('large projects keep bounded state and do not send the entire file list', () => {
+  const files = new Map();
+  const first = contextFor(null, now({ files }), lib);
+  for (let i = 0; i < 5000; i++) files.set(`assets/file-${i}.mp4`, { size: i, mtimeMs: 3 });
+  const next = contextFor(first.told, now({ files }), lib);
+  assert.equal(next.text.match(/assets\//g).length, 8);
+  assert.ok(JSON.stringify(next.told.revision).length < 100);
+  const restored = toldOf(next.told);
+  assert.equal(contextFor(restored, now({ files }), lib).text, '');
+  files.delete('assets/file-54.mp4');
+  assert.match(contextFor(restored, now({ files }), lib).text, /Project files changed/);
 });
 
 test('what each session was told is kept by its id, and read back only when it is one', () => {

@@ -34,13 +34,18 @@ async function choose(field, value) {
 
 async function verifyProjectVersions({ page, draft, capture, job, originalCover }) {
   const cover = draft.locator('[data-social-cover]');
+  await draft.locator('[data-social-cover-slot="1:1"]').click();
   await draft.locator('[data-social-project-covers]').click();
   const design = page.locator('[data-social-cover-design]');
   await design.waitFor();
   await design.click();
   await page.locator('[data-social-cover-save]:enabled').waitFor({timeout: 30_000});
+  assert.equal(await page.locator('[data-social-cover-ratio="1:1"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await cover.getAttribute('src'), originalCover);
+  await page.locator('[data-social-cover-ratio="original"]').click();
   await page.locator('[data-social-cover-save]').click();
   await until(() => cover.evaluate(el => el.complete && el.naturalWidth === 640 && el.naturalHeight === 360));
+  const projectCover = await cover.getAttribute('src');
   await draft.locator('[data-social-cover-adjust]').click();
   await page.locator('[data-social-cover-ratio="3:4"]').click();
   await page.locator('[data-social-cover-save]:enabled').waitFor();
@@ -54,6 +59,10 @@ async function verifyProjectVersions({ page, draft, capture, job, originalCover 
   await until(() => cover.evaluate(el => Math.abs(el.naturalWidth / el.naturalHeight - 0.75) < 0.01));
   const customCover = await cover.getAttribute('src');
   assert.notEqual(customCover, originalCover);
+  await draft.locator('[data-social-cover-slot="original"]').click();
+  assert.equal(await cover.getAttribute('src'), projectCover);
+  await draft.locator('[data-social-cover-slot="3:4"]').click();
+  assert.equal(await cover.getAttribute('src'), customCover);
   await page.locator('[data-social-saved=true]').waitFor();
   await draft.locator('[data-social-adapt]').click();
   const modal = page.locator('[data-social-version-dialog]');
@@ -996,6 +1005,7 @@ test('Creator Studio: automatic profile previews, owner checks and manual fallba
     return view?.toolbar.executeJavaScript(`({
       name: document.getElementById('status').textContent,
       photo: !document.getElementById('photo').hidden,
+      retry: document.getElementById('action').textContent === '重新检测',
       manual: !document.getElementById('pick').hidden
     })`);
   }, path);
@@ -1068,10 +1078,13 @@ test('Creator Studio: automatic profile previews, owner checks and manual fallba
     await open(site);
     const state = await until(async () => {
       const bar = await preview(site.path);
-      return (bar?.manual || bar?.photo) && bar;
+      return (bar?.manual || bar?.photo || bar?.retry) && bar;
     }, 9500);
     assert.equal(state.photo, false, site.platform);
-    assert.equal(state.name, '未能识别账号资料。可手动选取，也可直接添加。', site.platform);
+    if (site.platform === 'weixin') {
+      assert.equal(state.name, '请在视频号助手中选择要关联的视频号。');
+      assert.ok(state.retry && !state.manual);
+    } else assert.equal(state.name, '未能识别账号资料。可手动选取，也可直接添加。', site.platform);
     await pressStrip(app, site.path, 'close', 'autoFixture');
     await dialog.waitFor({ state: 'detached' });
     assert.deepEqual(await savedAccounts(home), before);
