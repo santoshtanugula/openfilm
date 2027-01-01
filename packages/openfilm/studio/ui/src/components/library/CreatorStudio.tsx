@@ -14,8 +14,10 @@ import { reviewNote } from '@/lib/community-review';
 import React from 'react';
 import { studioHost } from '@/lib/host';
 import { socialWords } from '@/i18n/social';
+import { newFilmsWords } from '@/i18n/new-films';
 import { studioHomeWords } from '@/i18n/studio-home';
-import { BarChart3, Share2, UsersRound, ArrowUpRight, BookOpen, ChevronRight, FileText, Film, LayoutDashboard, Link2, ListVideo, Loader2, MessagesSquare, Search, SquareLibrary, UserRound, Users } from 'lucide-react';
+import { useNewFilms } from '@/lib/new-films-store';
+import { BarChart3, Share2, UsersRound, ArrowUpRight, BookOpen, ChevronRight, FileText, Film, LayoutDashboard, Link2, ListVideo, Loader2, MessagesSquare, Search, SquareLibrary, Sunrise, UserRound, Users } from 'lucide-react';
 import { ReplyIcon, type IconComponent } from '../ReplyIcon';
 import { useLanguage, useT } from '@/i18n';
 import { showPluginsLine } from '@/lib/plugins-window';
@@ -44,8 +46,10 @@ const STATE = 'inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] be
 const profileLink = (name: string) => `https://openfilm.dev/@${name}`;
 
 /** The studio's navigation and section heading. An individual work can supply its own heading with noHead. */
-export function CreatorStudio({ section, profile, title, note, actions, noHead = false, children, social, accountCount }: {
-  social?: 'overview' | 'works' | 'accounts' | 'analytics';
+export function CreatorStudio({ section, profile, title, note, actions, noHead = false, full = false, children, social, accountCount }: {
+  /** the place beside the navigation the section's own to its edges, with no head */
+  full?: boolean;
+  social?: 'overview' | 'new' | 'works' | 'accounts' | 'analytics';
   accountCount?: number;
   section: StudioSection; profile: CommunityProfile | null; title?: string; note?: string | undefined; actions?: React.ReactNode; noHead?: boolean; children: React.ReactNode;
 }) {
@@ -58,10 +62,12 @@ export function CreatorStudio({ section, profile, title, note, actions, noHead =
   if (studioHost?.social) publish.unshift({ id: 'social', label: s('distribute') + '…', icon: <Share2 size={17} />, onPick: () => showPluginsLine('studio', 'social:choose') }, { rule: true });
   const links = [
     { id: 'overview', label: home('home'), icon: LayoutDashboard },
+    { id: 'new', label: newFilmsWords(language)('title'), icon: Sunrise },
     { id: 'accounts', label: s('accounts'), icon: UsersRound },
     { id: 'works', label: t('studio.works'), icon: Film },
     { id: 'analytics', label: s('analytics'), icon: BarChart3 },
   ] as const;
+  const fresh = useNewFilms();
   const read = useMyWorks().read;
   const works = read && read !== 'failed' ? read.works.length : 0;
   const sectionTitle = (id: StudioSection) => {
@@ -109,6 +115,7 @@ export function CreatorStudio({ section, profile, title, note, actions, noHead =
               <button type="button" title={label} aria-label={label} aria-current={social === id ? 'page' : undefined} data-social-section={id}
                 onClick={() => showPluginsLine('studio', id === 'overview' ? null : 'social:' + id)}>
                 <Icon size={18} strokeWidth={1.7} aria-hidden /><span>{label}</span>
+                {id === 'new' && fresh && fresh.films.length > 0 && <i data-new-films-count="">{fresh.films.length}{fresh.more && '+'}</i>}
                 {id === 'accounts' && accountCount != null && <i data-social-account-count="">{accountCount}</i>}
               </button>
             </li>
@@ -128,7 +135,7 @@ export function CreatorStudio({ section, profile, title, note, actions, noHead =
         {multi && profile && profileButton}
       </nav>
       <div className={styles.main} data-community-scroll="" key={social ?? section}>
-        <div className={styles.column}>
+        {full ? children : <div className={styles.column}>
           {noHead ? <div className="h-2" /> : (
             <header className={styles.head}>
               <div className={styles.headWords}>
@@ -139,7 +146,7 @@ export function CreatorStudio({ section, profile, title, note, actions, noHead =
             </header>
           )}
           {children}
-        </div>
+        </div>}
       </div>
     </div>
   );

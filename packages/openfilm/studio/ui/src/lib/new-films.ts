@@ -39,6 +39,20 @@ export function unseen<T extends Pick<NewFilm, 'id' | 'changed'>>(films: readonl
 export const reviewed = (state: Seen, film: Pick<NewFilm, 'id' | 'changed'>): Seen =>
   ({ ...state, seen: { ...state.seen, [film.id]: Math.max(film.changed, state.seen[film.id] ?? 0) } });
 
+/** As it was before the person answered: a skip taken back. `before`: when its project had been seen until then. */
+export function unreviewed(state: Seen, id: string, before: number | undefined): Seen {
+  const { [id]: _, ...seen } = state.seen;
+  return { ...state, seen: before === undefined ? seen : { ...seen, [id]: before } };
+}
+
+/** The order films are gone through, kept as they come and go: one finished meanwhile goes under the others, also one
+ * that was gone through and has changed since, so none takes the place of the film being looked at. */
+export function dealt(order: readonly string[], films: readonly Pick<NewFilm, 'id'>[]): string[] {
+  const here = new Set(films.map((f) => f.id));
+  const kept = order.filter((id) => here.has(id));
+  return [...kept, ...films.map((f) => f.id).filter((id) => !kept.includes(id))];
+}
+
 /** What is kept, without what no longer tells anything: a project seen longer ago than a film is news. */
 export function tidy(state: Seen, now: number): Seen {
   const since = Math.min(state.since, now);

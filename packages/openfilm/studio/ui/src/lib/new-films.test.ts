@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { attendedProject, newFilmPage, FRESH_MS, SETTLED_MS, readSeen, reviewed, tidy, unseen, type NewFilm, type Seen } from './new-films.ts';
+import { attendedProject, dealt, newFilmPage, FRESH_MS, SETTLED_MS, readSeen, reviewed, tidy, unreviewed, unseen, type NewFilm, type Seen } from './new-films.ts';
 
 const now = 1_800_000_000_000;
 const HOUR = 3_600_000;
@@ -84,4 +84,19 @@ test('a full page of changes cannot hide later films, even with equal times', as
   const next = await newFilmPage(get, first.films.reduce(reviewed, seen), now, busy);
   assert.deepEqual(next, { films: [files[82]], more: false });
   assert.deepEqual(read, [['p40', 'p41', 'p82']]);
+});
+
+test('a skip taken back is as it was before it', () => {
+  const shown = film('a', HOUR);
+  for (const before of [state(), state({ seen: { a: now - 2 * HOUR, b: now } })])
+    assert.deepEqual(unreviewed(reviewed(before, shown), 'a', before.seen.a), before);
+});
+
+test('a film finished meanwhile, or changed again, goes under the one being looked at', () => {
+  const hand = (...ids: string[]) => ids.map((id) => ({ id }));
+  assert.deepEqual(dealt([], hand('a', 'b')), ['a', 'b']);
+  assert.deepEqual(dealt(['a', 'b'], hand('new', 'a', 'b')), ['a', 'b', 'new']);
+  const without = dealt(['a', 'b', 'new'], hand('new', 'b'));
+  assert.deepEqual(without, ['b', 'new']);
+  assert.deepEqual(dealt(without, hand('a', 'new', 'b')), ['b', 'new', 'a']);
 });

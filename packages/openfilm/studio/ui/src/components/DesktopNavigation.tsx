@@ -45,6 +45,7 @@ import { LibraryHub, LibraryList, ToolsList } from './LibraryNavigation';
 import { useHostTabs } from './ProjectCard';
 import { ProjectPoster } from './ProjectPoster';
 import { PublishingNotice } from './PublishingNotice';
+import { NewFilmsNotice } from './library/social/NewFilms';
 import { StartList } from './first/StartList';
 import { RemixingNotice } from './RemixingNotice';
 import { StorageNotice } from './StorageNotice';
@@ -717,6 +718,7 @@ export function ProjectNavigator({ projectId, onDismiss, page, onPage, onNewProj
     </div>
     {error && <p role="status" className={styles.notice}>{error}</p>}
     <StartList projectId={projectId} />
+    {studioHost?.social && scope && <NewFilmsNotice />}
     {scope && <PublishingNotice key={scope} />}
     {scope && <RemixingNotice />}
     <StorageNotice />

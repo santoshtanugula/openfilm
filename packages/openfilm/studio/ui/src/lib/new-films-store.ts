@@ -3,7 +3,7 @@
  * the person is at a project, and what Studio says changed.
  */
 import * as React from 'react';
-import { ATTENDED_MS, newFilmPage, readSeen, tidy, unseen, type FilmPage, type NewFilm, type Seen } from './new-films.ts';
+import { ATTENDED_MS, newFilmPage, readSeen, reviewed, tidy, unreviewed, unseen, type FilmPage, type NewFilm, type Seen } from './new-films.ts';
 import { useHostTabs } from '@/components/ProjectCard';
 import { studioHost } from './host';
 import { pluginApi } from './plugin-api';
@@ -117,8 +117,22 @@ function follow(fn: () => void, busy: string) {
   };
 }
 
-/** The films new to the person now, none that is being worked on; null: not known yet. */
-export function useNewFilms(): NewFilm[] | null {
+/** Gone through: off the page, its project untouched. Returned: what takes it back. */
+export function skipFilm(film: NewFilm): () => void {
+  let before: number | undefined;
+  change((s) => { before = s.seen[film.id]; return reviewed(s, film); });
+  return () => {
+    /* read since it was skipped, the page no longer holds it: shown at once, then asked for as it is now */
+    if (changed && !changed.films.some((f) => f.id === film.id)) changed = { ...changed, films: [film, ...changed.films] };
+    change((s) => unreviewed(s, film.id, before));
+    for (const fn of readers) fn();
+    read();
+  };
+}
+
+/** The films new to the person now, none that is being worked on, and whether there are more than these; null: not
+ * known yet. */
+export function useNewFilms(): FilmPage | null {
   const seen = useSeen();
   const { tabs } = useHostTabs();
   const busy = JSON.stringify(tabs.filter(t => t.working || t.asking).map(t => t.projectId).sort());
@@ -129,5 +143,5 @@ export function useNewFilms(): NewFilm[] | null {
   React.useEffect(() => {
     if (page?.more && films && films.length < page.films.length) read();
   }, [page, films?.length]);
-  return films;
+  return React.useMemo(() => films && { films, more: Boolean(page?.more) }, [films, page]);
 }

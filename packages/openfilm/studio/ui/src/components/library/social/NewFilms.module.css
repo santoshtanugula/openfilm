@@ -1,0 +1,96 @@
+/* What was made while the person was away: a hand of cards before the sky at first light. The sky is the page's one
+   colour of its own; in the dark theme it is the hour before. */
+.sky {
+  --ink: #2b1a3d; --ink-soft: rgb(43 26 61 / .72); --glass: rgb(255 255 255 / .6); --glass-line: rgb(43 26 61 / .14); --main: #2b1a3d; --main-ink: #fff;
+  position: relative; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; min-height: 100%; height: 100%; padding: clamp(14px, 3cqh, 34px) 24px clamp(12px, 2.4cqh, 22px); overflow: hidden; color: var(--ink);
+  background:
+    radial-gradient(120% 46% at 50% 108%, rgb(255 238 190 / .95) 0, rgb(255 214 150 / .65) 38%, transparent 72%),
+    linear-gradient(178deg, #b9b4e6 0%, #e3bcd8 30%, #fbc3b4 58%, #ffd9a0 86%, #ffe7bd 100%);
+}
+:global([data-theme='dark']) .sky {
+  --ink: #fff4e6; --ink-soft: rgb(255 240 222 / .74); --glass: rgb(255 255 255 / .13); --glass-line: rgb(255 255 255 / .2); --main: #fff4e6; --main-ink: #2a2052;
+  background:
+    radial-gradient(110% 40% at 50% 110%, rgb(255 170 96 / .85) 0, rgb(226 98 88 / .5) 40%, transparent 74%),
+    linear-gradient(178deg, #11132f 0%, #2a2052 36%, #5a2f63 66%, #a04c5d 90%, #c9684f 100%);
+}
+.wait { margin: auto; }
+
+.head { flex: none; text-align: center; }
+.clock { display: block; font-size: clamp(44px, 10cqh, 92px); font-weight: 250; letter-spacing: -.045em; line-height: .95; font-variant-numeric: tabular-nums; }
+.head h1 { margin: clamp(4px, 1cqh, 10px) 0 0; font-size: clamp(15px, 2.3cqh, 19px); font-weight: 550; line-height: 1.35; text-wrap: balance; }
+
+/* the table the hand is on: the cards as large as it lets them be, each in its film's shape */
+.table { position: relative; display: grid; flex: 1; place-items: center; width: 100%; min-height: 150px; margin: clamp(12px, 2.6cqh, 28px) 0 clamp(12px, 2.4cqh, 24px); container-type: size; }
+.card, .fan > span { --bg-titlebar: #17131f; --text-faint: rgb(255 255 255 / .4); }
+.card { position: relative; grid-area: 1 / 1; width: min(calc(100cqh * var(--shape)), 86cqw, 900px); aspect-ratio: var(--shape); overflow: hidden; border-radius: 18px; background: #17131f; box-shadow: 0 1px 0 rgb(255 255 255 / .25) inset, 0 24px 60px -18px rgb(43 16 54 / .55), 0 4px 14px rgb(43 16 54 / .18); color: #fff; transition: transform 280ms cubic-bezier(.2, .8, .3, 1); }
+.card[data-under='1'] { transform: rotate(6deg) scale(.94) translate(10%, 1%); }
+.card[data-under='2'] { transform: rotate(-7deg) scale(.92) translate(-12%, 1.5%); }
+.card[data-under]::after { content: ''; position: absolute; inset: 0; background: rgb(28 16 44 / .3); }
+.card[data-front] { --dx: 0px; touch-action: pan-y; transform: translateX(var(--dx)) rotate(calc(var(--dx) / 22px * 1deg)); }
+.card[data-held] { transition: none; }
+.card[data-leaving] { transform: translateX(-70vw) rotate(-22deg); transition: transform 260ms cubic-bezier(.5, 0, .9, .6); }
+.picture { position: absolute; inset: 0; opacity: 0; transition: opacity 180ms; }
+.picture[data-shown] { opacity: 1; }
+.picture > * { width: 100%; height: 100%; }
+.hand { position: absolute; inset: 0; cursor: grab; }
+.card[data-held] .hand { cursor: grabbing; }
+
+.stamp { position: absolute; top: 24px; display: inline-flex; align-items: center; gap: 7px; padding: 8px 15px; border-radius: 999px; color: #fff; font-size: 17px; font-weight: 700; pointer-events: none; opacity: 0; }
+.no { right: 20px; background: #c23b48; transform: rotate(8deg); opacity: var(--pull-no, 0); }
+.card[data-leaving] .no { opacity: 1; }
+
+.tools { position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; transition: opacity 120ms; }
+.card[data-held] .tools, .card[data-leaving] .tools { opacity: 0; }
+.tools button, .play { display: grid; place-items: center; border-radius: 50%; background: rgb(18 12 28 / .55); color: #fff; backdrop-filter: blur(12px); }
+.tools button { width: 34px; height: 34px; }
+.tools button:hover, .play:hover { background: rgb(18 12 28 / .78); }
+.play { position: absolute; top: 50%; left: 50%; width: 68px; height: 68px; margin: -34px 0 0 -34px; transition: opacity 160ms; }
+.play:disabled { opacity: 0; }
+.card[data-playing] .play { opacity: 0; }
+.card[data-playing]:hover .play, .card .play:focus-visible { opacity: 1; }
+.card[data-held] .play, .card[data-leaving] .play { opacity: 0; }
+
+.about { position: absolute; right: 0; bottom: 0; left: 0; padding: 46px 18px 16px; background: linear-gradient(transparent, rgb(14 8 22 / .8)); pointer-events: none; }
+.about h2 { margin: 0; overflow: hidden; font-size: 19px; font-weight: 680; line-height: 1.25; letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.about p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; margin: 4px 0 0; color: rgb(255 255 255 / .82); font-size: 12.5px; line-height: 1.4; }
+.about p span { font-variant-numeric: tabular-nums; }
+.about > i { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; background: #ffd08a; transform-origin: left; }
+
+.answers { display: grid; flex: none; grid-template-columns: 1fr 1fr; gap: 12px; width: min(360px, 100%); }
+.skip, .edit { display: flex; align-items: center; justify-content: center; gap: 12px; height: 52px; border-radius: 16px; font-size: 16px; font-weight: 650; }
+.skip { background: var(--glass); color: var(--ink); box-shadow: inset 0 0 0 1px var(--glass-line); }
+.skip:hover { background: color-mix(in srgb, var(--glass) 100%, var(--ink) 8%); }
+.edit { background: var(--main); color: var(--main-ink); }
+.edit:hover { opacity: .9; }
+.answers kbd { font: inherit; font-size: 13px; font-weight: 500; opacity: .6; }
+.foot { display: flex; flex: none; align-items: center; justify-content: center; gap: 8px; min-height: 32px; margin-top: 10px; }
+.quiet { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px; border-radius: 999px; color: var(--ink-soft); font-size: 13px; font-weight: 550; }
+.quiet:hover { background: var(--glass); color: var(--ink); }
+.sky button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.card button:focus-visible { outline-color: #fff; }
+
+.nothing { display: grid; justify-items: center; gap: 8px; max-width: 420px; margin: auto; text-align: center; }
+.nothing h1 { margin: 0; font-size: 28px; font-weight: 640; letter-spacing: -.02em; }
+.nothing p { margin: 0; color: var(--ink-soft); font-size: 14.5px; line-height: 1.55; text-wrap: pretty; }
+
+/* the sidebar's notice: as its neighbours are (PublishingNotice), a strip of the sky along its edge */
+.notice { display: flex; align-items: center; gap: 4px; margin: 0 10px 10px; padding: 8px 8px 8px 10px; border: 1px solid color-mix(in srgb, #f2a07b 45%, var(--frame-line)); border-radius: 10px; background: linear-gradient(100deg, color-mix(in srgb, #f7b08f 24%, transparent), color-mix(in srgb, #b9b4e6 16%, transparent)); color: var(--text); }
+.open { display: flex; flex: 1; align-items: center; gap: 11px; min-width: 0; text-align: start; }
+.words { display: grid; flex: 1; gap: 1px; min-width: 0; }
+.words b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; }
+.words small { display: block; overflow: hidden; color: var(--text-muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.fan { display: grid; flex: none; width: 40px; height: 34px; place-items: center; }
+.fan > span { position: relative; grid-area: 1 / 1; width: 23px; height: 30px; overflow: hidden; border: 1.5px solid var(--bg-panel); border-radius: 5px; background: #17131f; }
+.fan > span:nth-last-child(2) { transform: translateX(7px) rotate(9deg); }
+.fan > span:nth-last-child(3) { transform: translateX(-7px) rotate(-9deg); }
+.fan img, .card[data-under] img { object-fit: cover; }
+.drop { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 5px; opacity: .6; }
+.drop:hover { background: var(--bg-hover); opacity: 1; }
+.notice button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+
+@container creator (max-width: 660px) {
+  .sky { padding-inline: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card, .card[data-leaving], .picture { transition: none; }
+}
